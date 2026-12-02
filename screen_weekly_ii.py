@@ -31,24 +31,28 @@ OUTPUT_DIR = Path("output")
 
 
 def get_a_share_universe() -> pd.DataFrame:
-    # 使用交易所股票代码清单，不依赖东方财富 Push2 实时行情接口。
-    # Push2 在 GitHub-hosted runner 上可能触发 IP 限流，导致整个任务无法启动。
-    df = ak.stock_info_a_code_name()
-    if df is None or df.empty or not {"code", "name"}.issubset(df.columns):
-        raise RuntimeError("A 股股票列表为空或字段不符合预期")
+    # 新浪一次性分页获取全市场快照，避免访问被 GitHub runner 限流的东方财富/SZSE接口。
+    df = ak.stock_zh_a_spot_sina()
+    required = {"代码", "名称", "最新价"}
+    if df is None or df.empty or not required.issubset(df.columns):
+        raise RuntimeError("新浪 A 股列表为空或字段不符合预期")
 
-    df = df[["code", "name"]].copy()
-    df.columns = ["代码", "名称"]
-    df["代码"] = df["代码"].astype(str).str.zfill(6)
+    df = df[["代码", "名称", "最新价"]].copy()
+    df["代码"] = (
+        df["代码"].astype(str).str.lower()
+        .str.replace(r"^(sh|sz|bj)", "", regex=True).str.zfill(6)
+    )
     df["名称"] = df["名称"].astype(str)
+    df["最新价"] = pd.to_numeric(df["最新价"], errors="coerce")
     df = df[df["代码"].str.fullmatch(r"\d{6}", na=False)]
+    df = df[df["最新价"].notna() & (df["最新价"] > 0)]
     if EXCLUDE_ST:
         df = df[~df["名称"].str.contains(r"ST|退", case=False, na=False)]
     if EXCLUDE_BJ:
         df = df[~df["代码"].str.startswith(("4", "8", "9"))]
     if df.empty:
         raise RuntimeError("过滤后 A 股股票列表为空")
-    return df.reset_index(drop=True)
+    return df[["代码", "名称"]].reset_index(drop=True)
 
 
 def is_three_consecutive_calendar_weeks(dates: list[pd.Timestamp]) -> bool:
@@ -61,29 +65,39 @@ def check_stock_weekly_ii(
 ) -> dict | None:
     for attempt in range(2):
         try:
-            # 新浪历史行情支持 weekly 周线，避免继续调用已被限流的东方财富 Push2。
+            # 腾讯提供日线数据；本地按自然交易周聚合，避免东方财富 Push2 限流。
             market_code = (
                 "sh" if code.startswith(("6", "9"))
                 else "sz" if code.startswith(("0", "1", "2", "3"))
                 else "bj"
             )
-            df = ak.stock_zh_a_hist_sina(
+            daily = ak.stock_zh_a_hist_tx(
                 symbol=f"{market_code}{code}",
-                period="weekly",
                 start_date=start_str,
                 end_date=end_str,
                 adjust=ADJUST,
             )
-            if df is None or len(df) < 3:
+            if daily is None or daily.empty:
                 return None
 
-            # Sina 接口返回英文列名；统一为筛选逻辑使用的中文列名。
-            df = df.rename(columns={"date": "日期", "high": "最高", "low": "最低", "close": "收盘"})
-            required_columns = {"日期", "最高", "最低", "收盘"}
-            if not required_columns.issubset(df.columns):
-                raise RuntimeError(f"新浪周线字段不完整: {list(df.columns)}")
-            df["日期"] = pd.to_datetime(df["日期"])
-            df = df.sort_values("日期").reset_index(drop=True)
+            required_columns = {"date", "open", "high", "low", "close"}
+            if not required_columns.issubset(daily.columns):
+                raise RuntimeError(f"腾讯日线字段不完整: {list(daily.columns)}")
+            daily["date"] = pd.to_datetime(daily["date"])
+            daily = daily.sort_values("date").copy()
+            daily["week"] = daily["date"].dt.to_period("W-FRI")
+            df = (
+                daily.groupby("week", sort=True)
+                .agg(
+                    日期=("date", "last"),
+                    最高=("high", "max"),
+                    最低=("low", "min"),
+                    收盘=("close", "last"),
+                )
+                .reset_index(drop=True)
+            )
+            if len(df) < 3:
+                return None
 
             if ONLY_COMPLETED_WEEKS:
                 current_monday = today - timedelta(days=today.weekday())
