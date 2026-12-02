@@ -31,14 +31,23 @@ OUTPUT_DIR = Path("output")
 
 
 def get_a_share_universe() -> pd.DataFrame:
-    df = ak.stock_zh_a_spot_em()
-    df = df[["代码", "名称", "最新价"]].copy()
+    # 使用交易所股票代码清单，不依赖东方财富 Push2 实时行情接口。
+    # Push2 在 GitHub-hosted runner 上可能触发 IP 限流，导致整个任务无法启动。
+    df = ak.stock_info_a_code_name()
+    if df is None or df.empty or not {"code", "name"}.issubset(df.columns):
+        raise RuntimeError("A 股股票列表为空或字段不符合预期")
+
+    df = df[["code", "name"]].copy()
+    df.columns = ["代码", "名称"]
     df["代码"] = df["代码"].astype(str).str.zfill(6)
-    df = df[df["最新价"].notna() & (df["最新价"] > 0)]
+    df["名称"] = df["名称"].astype(str)
+    df = df[df["代码"].str.fullmatch(r"\\d{6}", na=False)]
     if EXCLUDE_ST:
-        df = df[~df["名称"].str.contains("ST|退", case=False, na=False)]
+        df = df[~df["名称"].str.contains(r"ST|退", case=False, na=False)]
     if EXCLUDE_BJ:
         df = df[~df["代码"].str.startswith(("4", "8", "9"))]
+    if df.empty:
+        raise RuntimeError("过滤后 A 股股票列表为空")
     return df.reset_index(drop=True)
 
 
@@ -52,8 +61,14 @@ def check_stock_weekly_ii(
 ) -> dict | None:
     for attempt in range(2):
         try:
-            df = ak.stock_zh_a_hist(
-                symbol=code,
+            # 新浪历史行情支持 weekly 周线，避免继续调用已被限流的东方财富 Push2。
+            market_code = (
+                "sh" if code.startswith(("6", "9"))
+                else "sz" if code.startswith(("0", "1", "2", "3"))
+                else "bj"
+            )
+            df = ak.stock_zh_a_hist_sina(
+                symbol=f"{market_code}{code}",
                 period="weekly",
                 start_date=start_str,
                 end_date=end_str,
@@ -126,7 +141,7 @@ def send_email_if_configured(subject: str, body: str) -> None:
 
 def main() -> None:
     t0 = time.time()
-    today = pd.Timestamp.now().normalize()
+    today = pd.Timestamp.now(tz="Asia/Shanghai").tz_localize(None).normalize()
     start_str = (today - timedelta(days=LOOKBACK_DAYS)).strftime("%Y%m%d")
     end_str = today.strftime("%Y%m%d")
     run_date = today.strftime("%Y-%m-%d")
