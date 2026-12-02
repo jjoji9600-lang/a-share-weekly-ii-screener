@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - ".github/workflows/weekly_ii.yml"
+      - "screen_weekly_ii.py"
   schedule:
     # UTC 00:00 = 北京时间 (UTC+8) 早上 08:00
     - cron: "0 0 * * *"
