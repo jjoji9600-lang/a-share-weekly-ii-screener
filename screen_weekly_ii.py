@@ -115,9 +115,11 @@ def check_stock_weekly_ii(
                     "收敛比(I2/M)%": round((i2_high - i2_low) / (m_high - m_low) * 100, 2),
                 }
             return None
-        except Exception:
+        except Exception as exc:
             if attempt == 0:
-                time.sleep(0.5)
+                time.sleep(2)
+            else:
+                print(f"[WARN] {code} {name} 行情获取失败: {type(exc).__name__}: {str(exc)[:160]}")
     return None
 
 
