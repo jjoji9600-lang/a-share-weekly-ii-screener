@@ -41,7 +41,7 @@ def get_a_share_universe() -> pd.DataFrame:
     df.columns = ["代码", "名称"]
     df["代码"] = df["代码"].astype(str).str.zfill(6)
     df["名称"] = df["名称"].astype(str)
-    df = df[df["代码"].str.fullmatch(r"\\d{6}", na=False)]
+    df = df[df["代码"].str.fullmatch(r"\d{6}", na=False)]
     if EXCLUDE_ST:
         df = df[~df["名称"].str.contains(r"ST|退", case=False, na=False)]
     if EXCLUDE_BJ:
