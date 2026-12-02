@@ -1,0 +1,38 @@
+name: A-Share Weekly II Screener
+
+on:
+  schedule:
+    # UTC 00:00 = 北京时间 (UTC+8) 早上 08:00，给 09:00 的分析任务留足缓冲
+    - cron: "0 0 * * *"
+  workflow_dispatch: # 支持在 GitHub 页面手动点一次测试运行
+
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --upgrade akshare pandas tabulate
+
+      - name: Run Weekly II screener
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python screen_weekly_ii.py
+
+      - name: Upload result artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-ii-results
+          path: output/
+          retention-days: 14
