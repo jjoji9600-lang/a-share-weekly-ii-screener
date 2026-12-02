@@ -77,6 +77,11 @@ def check_stock_weekly_ii(
             if df is None or len(df) < 3:
                 return None
 
+            # Sina 接口返回英文列名；统一为筛选逻辑使用的中文列名。
+            df = df.rename(columns={"date": "日期", "high": "最高", "low": "最低", "close": "收盘"})
+            required_columns = {"日期", "最高", "最低", "收盘"}
+            if not required_columns.issubset(df.columns):
+                raise RuntimeError(f"新浪周线字段不完整: {list(df.columns)}")
             df["日期"] = pd.to_datetime(df["日期"])
             df = df.sort_values("日期").reset_index(drop=True)
 
